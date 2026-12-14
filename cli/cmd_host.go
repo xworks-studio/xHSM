@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"log"
@@ -25,7 +26,9 @@ Commands:
   start       Start the XHSMHost service
   stop        Stop the XHSMHost service
   restart     Restart the XHSMHost service (also resets FIPS PIN circuit breaker)
-  status      Show service state, Session ID, detected host readers, and recent logs
+  set-pin     Save or update Token PIN (DPAPI encrypted) for client auto-fill
+  clear-pin   Disable Token PIN distribution and delete saved PIN
+  status      Show service state, Session ID, auto-PIN state, readers, and recent logs
   logs        Print recent host service logs
   run         Run host broker in foreground (or --service when launched by SCM)`)
 }
@@ -71,6 +74,10 @@ func runHostCommand(args []string) error {
 		}
 		fmt.Printf("[OK] Service %s restarted.\n", defaultServiceName)
 		return nil
+	case "set-pin":
+		return hostSetPin(rest)
+	case "clear-pin":
+		return hostClearPin(rest)
 	case "status":
 		return hostStatus(rest)
 	case "logs":
@@ -95,6 +102,9 @@ func hostInstall(args []string) error {
 	serviceName := fs.String("service-name", defaultServiceName, "Windows Service name")
 	installDir := fs.String("install-dir", defaultHostDir, "Installation directory")
 	logFile := fs.String("log-file", defaultHostLogFile, "Service log file path")
+	pinFile := fs.String("pin-file", defaultHostPinFile, "Encrypted PIN file path")
+	pinFlag := fs.String("pin", "", "Token PIN to distribute to clients (non-interactive)")
+	noPin := fs.Bool("no-pin", false, "Skip Token PIN prompt and disable PIN distribution")
 	verbose := fs.Bool("verbose", false, "Enable verbose logging")
 	skipFW := fs.Bool("skip-firewall", false, "Skip configuring Windows Firewall")
 	if err := fs.Parse(args); err != nil {
@@ -102,6 +112,37 @@ func hostInstall(args []string) error {
 	}
 	if err := requireAdmin(); err != nil {
 		return err
+	}
+
+	// Interactive or flag-based Token PIN distribution setup
+	if *pinFlag != "" {
+		if err := saveHostPin(*pinFile, *pinFlag); err != nil {
+			return fmt.Errorf("save host PIN: %w", err)
+		}
+		fmt.Printf("[OK] Token PIN encrypted (DPAPI) and saved to %s.\n", *pinFile)
+	} else if *noPin {
+		_ = clearHostPin(*pinFile)
+		fmt.Println("[INFO] Token PIN distribution disabled (--no-pin).")
+	} else {
+		fmt.Print("Enable automatic Token PIN distribution to clients? [y/N]: ")
+		ans, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		ans = strings.ToLower(strings.TrimSpace(ans))
+		if ans == "y" || ans == "yes" {
+			pin, err := promptConfirmPin()
+			if err != nil {
+				return err
+			}
+			if err := saveHostPin(*pinFile, pin); err != nil {
+				return fmt.Errorf("save host PIN: %w", err)
+			}
+			fmt.Printf("[OK] Token PIN encrypted (DPAPI) and saved to %s.\n", *pinFile)
+		} else {
+			if _, exists, _ := loadHostPin(*pinFile); exists {
+				fmt.Printf("[INFO] Keeping existing encrypted PIN at %s (run 'xhsm host clear-pin' to remove).\n", *pinFile)
+			} else {
+				fmt.Println("[INFO] Token PIN distribution disabled (clients will prompt manually).")
+			}
+		}
 	}
 
 	fmt.Println("[1/5] Configuring Windows Smart Card base services (SCardSvr / ScDeviceEnum)...")
@@ -147,6 +188,7 @@ func hostInstall(args []string) error {
 		fmt.Sprintf(`--discovery-port %d`, *discPort),
 		fmt.Sprintf(`--token "%s"`, *token),
 		fmt.Sprintf(`--min-pin-retries %d`, *minPin),
+		fmt.Sprintf(`--pin-file "%s"`, *pinFile),
 		fmt.Sprintf(`--log-file "%s"`, *logFile),
 	}
 	if *verbose {
@@ -208,10 +250,52 @@ func hostUninstall(args []string) error {
 	return nil
 }
 
+func hostSetPin(args []string) error {
+	fs := flag.NewFlagSet("host set-pin", flag.ContinueOnError)
+	pinFile := fs.String("pin-file", defaultHostPinFile, "Encrypted PIN file path")
+	pinFlag := fs.String("pin", "", "Token PIN (if omitted, prompts interactively with masked input)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	pin := *pinFlag
+	if pin == "" {
+		var err error
+		pin, err = promptConfirmPin()
+		if err != nil {
+			return err
+		}
+	}
+	if err := saveHostPin(*pinFile, pin); err != nil {
+		return err
+	}
+	fmt.Printf("[OK] Token PIN encrypted (DPAPI) and saved to %s (effective immediately).\n", *pinFile)
+	return nil
+}
+
+func hostClearPin(args []string) error {
+	fs := flag.NewFlagSet("host clear-pin", flag.ContinueOnError)
+	pinFile := fs.String("pin-file", defaultHostPinFile, "Encrypted PIN file path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	if err := clearHostPin(*pinFile); err != nil {
+		return err
+	}
+	fmt.Printf("[OK] Token PIN distribution disabled (%s removed).\n", *pinFile)
+	return nil
+}
+
 func hostStatus(args []string) error {
 	fs := flag.NewFlagSet("host status", flag.ContinueOnError)
 	serviceName := fs.String("service-name", defaultServiceName, "Windows Service name")
 	logFile := fs.String("log-file", defaultHostLogFile, "Host log file path")
+	pinFile := fs.String("pin-file", defaultHostPinFile, "Encrypted PIN file path")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -228,6 +312,14 @@ func hostStatus(args []string) error {
 
 	scInfo, _ := queryService("SCardSvr")
 	fmt.Printf("SCardSvr  : %s\n", scInfo.StateName)
+
+	if _, ok, err := loadHostPin(*pinFile); err != nil {
+		fmt.Printf("Auto-PIN  : ERROR (%v)\n", err)
+	} else if ok {
+		fmt.Printf("Auto-PIN  : Enabled (encrypted at %s)\n", *pinFile)
+	} else {
+		fmt.Println("Auto-PIN  : Disabled")
+	}
 
 	// Check visible readers in current session (note RDP caveat if not Session 0)
 	if ctx, rc := scEstablishContext(2); rc == SCARD_S_SUCCESS {
@@ -273,6 +365,7 @@ func hostRun(args []string) error {
 	fs.StringVar(&cfg.ListenAddr, "listen", defaultListenAddr, "TCP listen address")
 	fs.IntVar(&cfg.DiscoveryPort, "discovery-port", defaultDiscPort, "UDP discovery port (0 to disable)")
 	fs.StringVar(&cfg.Token, "token", defaultToken, "Shared auth token")
+	fs.StringVar(&cfg.PinFile, "pin-file", defaultHostPinFile, "Encrypted PIN file path")
 	fs.BoolVar(&cfg.DowngradeExclusive, "downgrade-exclusive", true, "Downgrade EXCLUSIVE to SHARED")
 	fs.BoolVar(&cfg.SafeReset, "safe-reset", true, "Downgrade RESET to LEAVE when other VMs hold handles")
 	fs.IntVar(&cfg.MinPinRetries, "min-pin-retries", 2, "FIPS PIN circuit breaker threshold (0 to disable)")

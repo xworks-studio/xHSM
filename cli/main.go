@@ -17,23 +17,26 @@ Usage:
   xhsm <command> [subcommand] [flags]
 
 Host Commands (run on the host holding the physical USB token):
-  xhsm host install    Install & start XHSMHost as a Session 0 Windows Service
+  xhsm host install    Install & start XHSMHost (Session 0 service; optional PIN auto-fill setup)
   xhsm host uninstall  Stop & remove XHSMHost service and firewall rules
   xhsm host start      Start the XHSMHost service
   xhsm host stop       Stop the XHSMHost service
   xhsm host restart    Restart the XHSMHost service
-  xhsm host status     Show service status, Session ID, detected readers, recent logs
+  xhsm host set-pin    Save or update encrypted Token PIN for client auto-fill
+  xhsm host clear-pin  Disable Token PIN distribution and remove saved PIN
+  xhsm host status     Show service status, Session ID, Auto-PIN state, readers, recent logs
   xhsm host logs       Show recent host logs
   xhsm host run        Run broker in foreground (debug mode)
 
 Client Commands (run on each client / VM):
-  xhsm client install      Deploy embedded WinSCard proxy DLLs (x64 & x86) and configure client
-  xhsm client uninstall    Restore original Microsoft WinSCard.dll
+  xhsm client install      Deploy embedded WinSCard proxy DLLs & install XHSMClient autofill service
+  xhsm client uninstall    Remove XHSMClient autofill service & restore original WinSCard.dll
   xhsm client enable       Enable xhsm proxy
   xhsm client disable      Temporarily disable proxy (pass through to original DLL)
-  xhsm client status       Check proxy DLL integrity, config, and SAC/CertPropSvc status
-  xhsm client test         Run live end-to-end verification (discovery + WinSCard + ATR)
-  xhsm client logs         Show recent client proxy logs
+  xhsm client status       Check proxy DLL integrity, config, XHSMClient/SAC/CertPropSvc status
+  xhsm client test         Run live end-to-end verification (discovery + Auto-PIN + WinSCard + ATR)
+  xhsm client autofill     Run Token Logon PIN auto-fill agent in foreground
+  xhsm client logs         Show recent client proxy logs (--autofill for autofill logs)
 
 Utilities:
   xhsm discover        Scan the local subnet for active xhsm hosts

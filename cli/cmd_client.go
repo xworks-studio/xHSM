@@ -5,11 +5,14 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -17,13 +20,14 @@ func printClientUsage() {
 	fmt.Println(`Usage: xhsm client <command> [flags]
 
 Commands:
-  install     Deploy embedded WinSCard proxy DLLs (x64 & x86) and configure this machine
-  uninstall   Restore original Microsoft WinSCard.dll and remove xhsm client proxy
+  install     Deploy embedded WinSCard proxy DLLs (x64 & x86), configure client, and install XHSMClient autofill service
+  uninstall   Stop XHSMClient autofill service and restore original Microsoft WinSCard.dll
   enable      Enable xhsm proxy in client.ini and restart SAC / CertPropSvc
   disable     Temporarily pass through to original WinSCard_orig.dll without uninstalling
-  status      Check proxy DLL integrity, config, SAC/CertPropSvc state, and certificates
-  test        Run live end-to-end verification (discovery -> WinSCard -> ATR -> certutil)
-  logs        Print recent client proxy logs`)
+  status      Check proxy DLL integrity, config, XHSMClient/SAC/CertPropSvc state
+  test        Run live end-to-end verification (discovery -> Auto-PIN -> WinSCard -> ATR)
+  autofill    Run Token Logon PIN auto-fill agent in foreground (interactive session)
+  logs        Print recent client proxy logs (use --autofill for autofill logs)`)
 }
 
 func runClientCommand(args []string) error {
@@ -47,6 +51,10 @@ func runClientCommand(args []string) error {
 		return clientStatus()
 	case "test":
 		return clientTest(rest)
+	case "autofill":
+		return clientAutofill(rest)
+	case "service":
+		return clientServiceRun(rest)
 	case "logs":
 		return clientLogs(rest)
 	case "-h", "--help", "help":
@@ -138,6 +146,7 @@ func clientInstall(args []string) error {
 	discPort := fs.Int("discovery-port", defaultDiscPort, "UDP discovery port")
 	token := fs.String("token", defaultToken, "Shared auth token (must match host)")
 	logLevel := fs.Int("log-level", 1, "Log level (0=off, 1=normal, 2=verbose)")
+	noAutofill := fs.Bool("no-autofill", false, "Do not install XHSMClient PIN auto-fill service")
 	skipTest := fs.Bool("skip-test", false, "Skip post-install verification")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -146,19 +155,20 @@ func clientInstall(args []string) error {
 		return err
 	}
 
-	fmt.Printf("[1/4] Writing config %s ...\n", defaultClientConfig)
+	fmt.Printf("[1/5] Writing config %s ...\n", defaultClientConfig)
 	if err := writeClientConfig(1, *hostAddr, *port, *discPort, *token, *logLevel); err != nil {
 		return err
 	}
 
-	fmt.Println("[2/4] Stopping SAC and CertPropSvc...")
+	fmt.Println("[2/5] Stopping SAC, CertPropSvc, and existing XHSMClient...")
+	_ = stopServiceWait(defaultClientServiceName, 8*time.Second)
 	_ = stopServiceWait("SACSrv", 8*time.Second)
 	_ = stopServiceWait("CertPropSvc", 8*time.Second)
 	killProcessByName("SACMonitor.exe")
 	killProcessByName("SACTools.exe")
 	time.Sleep(500 * time.Millisecond)
 
-	fmt.Println("[3/4] Deploying embedded WinSCard proxy DLLs (System32 x64 & SysWOW64 x86)...")
+	fmt.Println("[3/5] Deploying embedded WinSCard proxy DLLs (System32 x64 & SysWOW64 x86)...")
 	if err := deployEmbeddedDll(`C:\Windows\System32`, embeddedWinSCardX64); err != nil {
 		return err
 	}
@@ -170,7 +180,37 @@ func clientInstall(args []string) error {
 	_ = os.Remove(`C:\Program Files\SafeNet\Authentication\SAC\x64\WinSCard.dll`)
 	_ = os.Remove(`C:\Program Files\SafeNet\Authentication\SAC\x32\WinSCard.dll`)
 
-	fmt.Println("[4/4] Starting CertPropSvc and SACSrv...")
+	if !*noAutofill {
+		fmt.Printf("[4/5] Installing %s Session 0 PIN auto-fill service...\n", defaultClientServiceName)
+		selfExe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		targetExe := filepath.Join(defaultHostDir, "xhsm.exe")
+		if !strings.EqualFold(filepath.Clean(selfExe), filepath.Clean(targetExe)) {
+			if err := copyFile(selfExe, targetExe); err != nil {
+				return fmt.Errorf("copy binary to %s: %w", targetExe, err)
+			}
+		}
+		binPath := fmt.Sprintf(`"%s" client service --log-file "%s"`, targetExe, defaultAutofillLogFile)
+		if err := createOrReplaceService(
+			defaultClientServiceName,
+			"XHSM Client Autofill Service",
+			"Monitors active desktop sessions and auto-fills SafeNet Token Logon dialogs using PIN from xhsm host.",
+			binPath,
+			nil,
+		); err != nil {
+			return err
+		}
+		if err := startServiceWait(defaultClientServiceName, 10*time.Second); err != nil {
+			return err
+		}
+		fmt.Printf("  [OK] Service %s started (Session 0)\n", defaultClientServiceName)
+	} else {
+		fmt.Println("[4/5] Skipping XHSMClient autofill service (--no-autofill)")
+	}
+
+	fmt.Println("[5/5] Starting CertPropSvc and SACSrv...")
 	_ = startServiceWait("CertPropSvc", 8*time.Second)
 	_ = startServiceWait("SACSrv", 8*time.Second)
 	time.Sleep(2 * time.Second)
@@ -193,7 +233,8 @@ func clientUninstall(args []string) error {
 		return err
 	}
 
-	fmt.Println("Stopping SAC and CertPropSvc...")
+	fmt.Println("Stopping XHSMClient, SAC, and CertPropSvc...")
+	_ = deleteService(defaultClientServiceName)
 	_ = stopServiceWait("SACSrv", 8*time.Second)
 	_ = stopServiceWait("CertPropSvc", 8*time.Second)
 	killProcessByName("SACMonitor.exe")
@@ -292,9 +333,13 @@ func clientStatus() error {
 			defaultClientConfig, cfg["enabled"], cfg["host"], cfg["discovery_port"])
 	}
 
-	for _, s := range []string{"SACSrv", "CertPropSvc"} {
+	for _, s := range []string{defaultClientServiceName, "SACSrv", "CertPropSvc"} {
 		info, _ := queryService(s)
-		fmt.Printf("%-21s : %s\n", s, info.StateName)
+		if info.PID > 0 && s == defaultClientServiceName {
+			fmt.Printf("%-21s : %s (PID=%d, Session=%d)\n", s, info.StateName, info.PID, info.SessionID)
+		} else {
+			fmt.Printf("%-21s : %s\n", s, info.StateName)
+		}
 	}
 	return nil
 }
@@ -321,10 +366,10 @@ func clientTest(args []string) error {
 	}
 
 	st64 := checkDllInstallState(`C:\Windows\System32`, embeddedWinSCardX64)
-	fmt.Printf("[1/3] System32\\WinSCard.dll : %s\n", st64)
+	fmt.Printf("[1/4] System32\\WinSCard.dll : %s\n", st64)
 
 	if strings.EqualFold(host, "auto") {
-		fmt.Printf("[2/3] Probing subnet UDP:%d for xhsm host...\n", discPort)
+		fmt.Printf("[2/4] Probing subnet UDP:%d for xhsm host...\n", discPort)
 		hosts, err := discoverSubnetHosts(discPort, token, 1200*time.Millisecond)
 		if err != nil {
 			fmt.Printf("  [FAIL] Discovery error: %v\n", err)
@@ -336,10 +381,19 @@ func clientTest(args []string) error {
 			}
 		}
 	} else {
-		fmt.Printf("[2/3] Fixed host mode: %s:%s\n", host, cfg["port"])
+		fmt.Printf("[2/4] Fixed host mode: %s:%s\n", host, cfg["port"])
 	}
 
-	fmt.Println("[3/3] Testing live WinSCard API (EstablishContext -> ListReaders -> Connect -> Status)...")
+	fmt.Println("[3/4] Checking Host Auto-PIN distribution...")
+	if pin, avail, err := fetchRemotePin(); err != nil {
+		fmt.Printf("  [WARN] Auto-PIN check failed: %v\n", err)
+	} else if avail {
+		fmt.Printf("  [OK] Host Auto-PIN enabled (PIN received, length=%d)\n", len(pin))
+	} else {
+		fmt.Println("  [INFO] Host Auto-PIN disabled (manual Token Logon prompt)")
+	}
+
+	fmt.Println("[4/4] Testing live WinSCard API (EstablishContext -> ListReaders -> Connect -> Status)...")
 	ctx, rc := scEstablishContext(2)
 	if rc != SCARD_S_SUCCESS {
 		return fmt.Errorf("SCardEstablishContext failed: 0x%08x", uint32(rc))
@@ -380,11 +434,57 @@ func clientTest(args []string) error {
 	return nil
 }
 
+func clientAutofill(args []string) error {
+	fs := flag.NewFlagSet("client autofill", flag.ContinueOnError)
+	logFile := fs.String("log-file", "", "Optional log file path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	if *logFile != "" {
+		if closer := setupLogOutput(*logFile, true); closer != nil {
+			defer closer.Close()
+		}
+	}
+
+	stopCh := make(chan struct{})
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		close(stopCh)
+	}()
+	return runAutofillAgent(stopCh)
+}
+
+func clientServiceRun(args []string) error {
+	fs := flag.NewFlagSet("client service", flag.ContinueOnError)
+	logFile := fs.String("log-file", defaultAutofillLogFile, "Guardian & autofill log file path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	if closer := setupLogOutput(*logFile, true); closer != nil {
+		defer closer.Close()
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return runAsWindowsService(defaultClientServiceName, func(stopCh <-chan struct{}) error {
+		return runClientGuardianService(exePath, *logFile, stopCh)
+	})
+}
+
 func clientLogs(args []string) error {
 	fs := flag.NewFlagSet("client logs", flag.ContinueOnError)
 	lines := fs.Int("n", 30, "Number of lines to display")
+	autofill := fs.Bool("autofill", false, "Show autofill service/agent log instead of WinSCard proxy log")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *autofill {
+		return tailFile(defaultAutofillLogFile, *lines)
 	}
 	return tailFile(defaultClientLogFile, *lines)
 }

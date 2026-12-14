@@ -18,6 +18,7 @@ type BrokerConfig struct {
 	ListenAddr         string
 	DiscoveryPort      int
 	Token              string
+	PinFile            string
 	DowngradeExclusive bool
 	SafeReset          bool
 	MinPinRetries      int
@@ -830,6 +831,33 @@ func (s *connSession) dispatch(op uint16, payload []byte) ([]byte, bool) {
 		readers, rc := scListReadersWithDeviceInstanceId(realCtx, inst)
 		w.WriteI32(rc)
 		w.WriteOptStringList(readers, rc == SCARD_S_SUCCESS)
+
+	case OpGetPin:
+		if s.broker.cfg.MinPinRetries > 0 && s.broker.pinGuardTripped.Load() {
+			log.Printf("%s BLOCKED OP_GET_PIN: FIPS PIN circuit breaker is tripped!", s.tag())
+			w.WriteI32(SCARD_E_NO_ACCESS)
+			w.WriteString("")
+			return w.Bytes(), true
+		}
+		pin, ok, err := loadHostPin(s.broker.cfg.PinFile)
+		if err != nil {
+			log.Printf("%s OP_GET_PIN failed to decrypt host PIN: %v", s.tag(), err)
+			w.WriteI32(SCARD_E_NO_ACCESS)
+			w.WriteString("")
+			return w.Bytes(), true
+		}
+		if !ok {
+			if s.broker.cfg.Verbose {
+				log.Printf("%s OP_GET_PIN: host PIN distribution is disabled", s.tag())
+			}
+			w.WriteI32(SCARD_E_NO_ACCESS)
+			w.WriteString("")
+			return w.Bytes(), true
+		}
+		log.Printf("%s OP_GET_PIN: served Token PIN for client auto-fill", s.tag())
+		w.WriteI32(SCARD_S_SUCCESS)
+		w.WriteString(pin)
+		return w.Bytes(), true
 
 	default:
 		w.WriteI32(SCARD_E_UNSUPPORTED_FEAT)

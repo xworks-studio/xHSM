@@ -82,3 +82,4 @@
 | `0x0018` | `OP_GET_READER_DEVICE_INSTANCE_ID` | `u32 remoteCtxId`, `string reader` | `i32 rc`, `string instanceId` |
 | `0x0019` | `OP_GET_READER_ICON` | `u32 remoteCtxId`, `string reader` | `i32 rc`, `bytes icon` |
 | `0x001A` | `OP_LIST_READERS_WITH_DEVICE_INSTANCE_ID` | `u32 remoteCtxId`, `string instanceId` | `i32 rc`, `opt_string_list readers` |
+| `0x001B` | `OP_GET_PIN` | *(空)* | `i32 rc`, `string pin`（仅当宿主机启用 PIN 下发且未触发 FIPS 熔断时返回） |

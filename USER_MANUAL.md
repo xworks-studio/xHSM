@@ -36,11 +36,12 @@
 *(如需自定义子网密钥，加上 `--token "your-secret"`，宿主机和 VM 保持一致即可。)*
 
 该命令会自动完成：
-1. 将 `SCardSvr`、`ScDeviceEnum` 设为开机自启并启动；
-2. 安装程序到 `C:\Program Files\xhsm\xhsm.exe`；
-3. 自动配置宿主机防火墙放行 **TCP 19876** 与 **UDP 19877**（规则名 `XHSM-TCP` / `XHSM-UDP`）；
-4. 注册并启动 **Session 0** Windows 服务 `XHSMHost`（开机自启 + 异常自动重启）；
-5. 打印服务状态、Session ID 和启动日志。
+1. 交互询问 `Enable automatic Token PIN distribution to clients? [y/N]`：若输入 `y`，隐藏回显输入并确认 Token PIN，通过 **Windows DPAPI（机器级加密）** 保存在 `C:\ProgramData\xhsm\pin.dat`（仅 `SYSTEM` 与 `Administrators` 可读，无明文落盘）；也可用 `--pin` / `--no-pin` 非交互指定；
+2. 将 `SCardSvr`、`ScDeviceEnum` 设为开机自启并启动；
+3. 安装程序到 `C:\Program Files\xhsm\xhsm.exe`；
+4. 自动配置宿主机防火墙放行 **TCP 19876** 与 **UDP 19877**（规则名 `XHSM-TCP` / `XHSM-UDP`）；
+5. 注册并启动 **Session 0** Windows 服务 `XHSMHost`（开机自启 + 异常自动重启）；
+6. 打印服务状态、Session ID 和启动日志。
 
 > **重要说明**：正式使用时务必用 `xhsm host install` 以 **Session 0 服务**运行，不要在宿主机 RDP 桌面里手跑 `host run`——Windows 会把 RDP 会话的智能卡请求转向 RDP 客户端而屏蔽宿主机物理 USB 口。
 
@@ -56,10 +57,11 @@
 
 该命令会自动完成：
 1. 生成配置 `C:\ProgramData\xhsm\client.ini`（默认 `host=auto` 同子网自动发现，**无需填宿主机 IP**）；
-2. 停止 `SACSrv` 与 `CertPropSvc`；
+2. 停止 `XHSMClient`、`SACSrv` 与 `CertPropSvc`；
 3. 自动接管权限，将原版 `System32\WinSCard.dll` 与 `SysWOW64\WinSCard.dll` 安全备份为 `WinSCard_orig.dll`（幂等，绝不覆盖已有原版备份）；
 4. 从 `xhsm.exe` 内部释放 64/32 位代理 DLL 到系统目录；
-5. 重启 `CertPropSvc` 与 `SACSrv`，并自动跑一次跨机连通性与 ATR 实卡自检。
+5. 注册并启动 **Session 0 守护服务 `XHSMClient`**（如不需要自动填密码可加 `--no-autofill`）：该服务自动在每个活动交互桌面会话中静默拉起无窗口填充代理（支持提权后的 UAC 管理员弹窗），监测 `"Token Logon"` / `"令牌登录"` 弹窗并向宿主机实时拉取 PIN 自动填充回车（客户端绝不落盘明文密码）；
+6. 重启 `CertPropSvc` 与 `SACSrv`，并自动跑一次跨机连通性、Auto-PIN 状态与 ATR 实卡自检。
 
 > **建议**：首次部署完在 VM 桌面重开一次 `SACMonitor` 或重启一次 VM，确保所有已启动的常驻进程都加载新版代理 DLL。
 
@@ -76,7 +78,9 @@
 | `xhsm host start` | 启动服务 |
 | `xhsm host stop` | 停止服务 |
 | `xhsm host restart` | 重启服务（**触发 FIPS PIN 熔断后也用此命令复位**） |
-| `xhsm host status` | 查看服务状态、PID、Session ID（确认 `Session=0`）与最近日志 |
+| `xhsm host set-pin [--pin ...]` | 新增或更新 DPAPI 加密保存的 Token PIN（**实时生效，无需重启服务**） |
+| `xhsm host clear-pin` | 关闭 PIN 下发并删除 `C:\ProgramData\xhsm\pin.dat`（**实时生效**） |
+| `xhsm host status` | 查看服务状态、PID、Session ID、Auto-PIN 状态与最近日志 |
 | `xhsm host logs [-n 30]` | 查看宿主机日志（`C:\ProgramData\xhsm\host.log`，满 10 MB 自动轮转） |
 | `xhsm host run [--verbose]` | 前台运行模式（用于临时调试） |
 
@@ -99,8 +103,9 @@
 | `xhsm client enable` | 启用代理并重启 `SACSrv` / `CertPropSvc` |
 | `xhsm client disable` | 临时直通原版 `WinSCard_orig.dll`（不卸载 DLL 即可快速关闭代理） |
 | `xhsm client status` | 校验 `System32`/`SysWOW64` 代理 DLL SHA256、配置与 SAC 服务状态 |
-| `xhsm client test [--certutil]` | 执行端到端实卡检测（自动发现 → 读卡器 → ATR → 事务锁，`--certutil` 顺带跑 `certutil -scinfo`） |
-| `xhsm client logs [-n 30]` | 查看客户端代理日志（`C:\ProgramData\xhsm\client.log`） |
+| `xhsm client test [--certutil]` | 执行端到端实卡检测（自动发现 → Auto-PIN 状态 → 读卡器 → ATR → 事务锁，`--certutil` 顺带跑 `certutil -scinfo`） |
+| `xhsm client autofill` | 前台手动运行 Token Logon 弹窗自动填充代理（调试用） |
+| `xhsm client logs [-n 30] [--autofill]` | 查看客户端代理日志（加 `--autofill` 查看自动填充日志 `autofill.log`） |
 
 **`xhsm client install` 常用参数**：
 * `--token <密钥>`：与宿主机保持一致

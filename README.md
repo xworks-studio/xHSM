@@ -2,7 +2,7 @@
 
 将宿主机上的物理 **SafeNet eToken 5110+ FIPS**（或其他 PC/SC 智能卡）分发给同子网多台 Windows 虚拟机，**无需打开 RDP 窗口**即可在各虚拟机的 SAC、Windows 证书库及 `SignTool` 中透明使用。
 
-打包为**单一可执行文件 `dist\xhsm.exe`**（内嵌 x64/x86 代理 DLL），宿主机与虚拟机均只需这 1 个文件。
+打包为**单一可执行文件 `dist\xhsm.exe`**（内嵌 x64/x86 代理 DLL，支持宿主机 DPAPI 加密下发 PIN 与客户端 `Token Logon` 弹窗自动填充），宿主机与客户端均只需这 1 个文件。
 
 > 完整操作、参数说明与故障排查请查看 **[USER_MANUAL.md](USER_MANUAL.md)**。
 

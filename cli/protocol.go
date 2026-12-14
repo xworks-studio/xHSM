@@ -40,6 +40,7 @@ const (
 	OpGetReaderDeviceInstanceId       uint16 = 0x0018
 	OpGetReaderIcon                   uint16 = 0x0019
 	OpListReadersWithDeviceInstanceId uint16 = 0x001A
+	OpGetPin                          uint16 = 0x001B
 )
 
 func readFrame(r io.Reader) (uint16, []byte, error) {
