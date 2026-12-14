@@ -6,19 +6,30 @@
 
 > 完整操作、参数说明与故障排查请查看 **[USER_MANUAL.md](USER_MANUAL.md)**。
 
-## 快速使用
+## 快速安装与使用
+
+### 方式一：通过 npm 全局安装（推荐）
 
 ```powershell
+npm install -g xhsm
+
 # 1. 宿主机（插物理 eToken，管理员运行）
-.\xhsm.exe host install
+xhsm host install
 
 # 2. 每台客户端 / 虚拟机（管理员运行，自动发现宿主机，无需填 IP）
-.\xhsm.exe client install
+xhsm client install
 
 # 3. 诊断与状态查看
-.\xhsm.exe discover
-.\xhsm.exe client status
-.\xhsm.exe client test --certutil
+xhsm discover
+xhsm client status
+xhsm client test --certutil
+```
+
+### 方式二：直接使用单文件 `dist\xhsm.exe`
+
+```powershell
+.\xhsm.exe host install
+.\xhsm.exe client install
 ```
 
 ## 目录结构

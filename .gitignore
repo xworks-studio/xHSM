@@ -12,6 +12,7 @@ cli/assets/x86/*.dll
 *.lib
 *.exp
 *.pdb
+*.tgz
 
 # Local runtime configs & logs
 *.ini

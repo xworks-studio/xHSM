@@ -1,0 +1,45 @@
+{
+  "name": "xhsm",
+  "version": "1.0.0",
+  "description": "Share a host hardware smart card (SafeNet eToken 5110+ FIPS / PC/SC) to subnet Windows machines without RDP",
+  "license": "MIT",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "bin": {
+    "xhsm": "bin/xhsm.js"
+  },
+  "files": [
+    "bin/xhsm.js",
+    "bin/xhsm.exe",
+    "README.md",
+    "USER_MANUAL.md"
+  ],
+  "keywords": [
+    "xhsm",
+    "smartcard",
+    "winscard",
+    "etoken",
+    "safenet",
+    "pcsc",
+    "pkcs11",
+    "hsm",
+    "windows",
+    "code-signing"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xworks-studio/xhsm.git"
+  },
+  "homepage": "https://github.com/xworks-studio/xhsm#readme",
+  "bugs": {
+    "url": "https://github.com/xworks-studio/xhsm/issues"
+  },
+  "scripts": {
+    "build": "powershell -ExecutionPolicy Bypass -File scripts/build.ps1",
+    "prepack": "node scripts/stage-bin.js"
+  }
+}
