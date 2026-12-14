@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const appVersion = "1.0.0"
+const appVersion = "1.1.0"
 
 func printRootUsage() {
 	fmt.Printf(`xhsm v%s — Share a host USB smart card (eToken 5110+ FIPS) to subnet VMs without RDP.

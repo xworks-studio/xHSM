@@ -1,6 +1,6 @@
 {
   "name": "@xworks/xhsm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Share a host hardware smart card (SafeNet eToken 5110+ FIPS / PC/SC) to subnet Windows machines without RDP",
   "license": "MIT",
   "publishConfig": {
