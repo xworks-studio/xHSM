@@ -1,0 +1,19 @@
+# Build artifacts
+build_x64/
+build_x86/
+dist/
+cli/assets/x64/*.dll
+cli/assets/x86/*.dll
+
+# Binaries & compiler outputs
+*.exe
+*.dll
+*.obj
+*.lib
+*.exp
+*.pdb
+
+# Local runtime configs & logs
+*.ini
+*.log
+*.log.*
