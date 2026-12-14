@@ -1,5 +1,5 @@
 {
-  "name": "@xworks/xhsm",
+  "name": "@xhsm/cli",
   "version": "1.1.0",
   "description": "Share a host hardware smart card (SafeNet eToken 5110+ FIPS / PC/SC) to subnet Windows machines without RDP",
   "license": "MIT",
@@ -43,9 +43,6 @@
   },
   "scripts": {
     "build": "powershell -ExecutionPolicy Bypass -File scripts/build.ps1",
-    "prepack": "node scripts/stage-bin.js",
-    "publish:cli": "node scripts/publish-npm.js xhsm-cli",
-    "publish:org": "node scripts/publish-npm.js @xworks/xhsm",
-    "publish:all": "node scripts/publish-npm.js all"
+    "prepack": "node scripts/stage-bin.js"
   }
 }
