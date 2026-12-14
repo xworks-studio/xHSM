@@ -18,7 +18,7 @@ const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const targetArg = args.find((a) => !a.startsWith('-')) || 'all';
 
-const ALL_NAMES = ['xhsm-cli', '@xworks-studio/xhsm'];
+const ALL_NAMES = ['xhsm-cli', '@xworks/xhsm'];
 const targets = targetArg === 'all' ? ALL_NAMES : [targetArg];
 
 for (const pkgName of targets) {
@@ -43,11 +43,9 @@ for (const pkgName of targets) {
     }
 
     console.log(`\n=== Publishing ${pkgName}@${pkg.version}${dryRun ? ' (dry-run)' : ''} ===`);
-    const res = spawnSync('npm', npmArgs, {
-      cwd: tmpDir,
-      stdio: 'inherit',
-      shell: true,
-    });
+    const res = process.platform === 'win32'
+      ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm', ...npmArgs], { cwd: tmpDir, stdio: 'inherit' })
+      : spawnSync('npm', npmArgs, { cwd: tmpDir, stdio: 'inherit' });
     if (res.status !== 0) {
       console.error(`Failed to publish ${pkgName} (exit ${res.status}).`);
       process.exit(res.status || 1);

@@ -12,9 +12,9 @@
 
 ```powershell
 # 二选一，安装后全局命令均为 xhsm
+npm install -g @xworks/xhsm
+# 或使用无作用域包
 npm install -g xhsm-cli
-# 或使用组织作用域包
-npm install -g @xworks-studio/xhsm
 
 # 1. 宿主机（插物理 eToken，管理员运行）
 xhsm host install
